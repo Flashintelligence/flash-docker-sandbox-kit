@@ -1,0 +1,140 @@
+# syntax=docker/sandbox-kit:3
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/sandbox-kit-spec/main/schema/kit.schema.json
+schemaVersion: "3"
+kind: mixin
+displayName: FLASH Venture Intelligence
+author: "FLASH Intelligence <eden@flash.zone>"
+description: >-
+  Connects sandboxed AI coding agents to the public read-only FLASH Venture
+  Intelligence Remote MCP server (https://api.flash.zone/mcp) for deterministic
+  startup runway survival modeling, peer burn-multiple deciles, and CAMP x RALT
+  capital-readiness scoring. No API key or account required.
+sourceUrl: https://github.com/Flashintelligence/flash-docker-sandbox-kit
+iconUrl: https://flash.zone/android-chrome-512x512.png
+version: "1.0.0"
+licenses: [MIT]
+
+provides:
+  - "zone.flash/venture-intelligence-mcp@1.0.0"
+
+# No `requires:` entries by design: this mixin ships a static `FROM scratch`
+# overlay and relies only on `sh` and `curl` from the SPEC-v3 §12 platform
+# floor, so it composes cleanly onto any Debian, Alpine, Wolfi, or UBI workload.
+
+args:
+  context_delivery:
+    default: progressive
+    enum: [progressive, inline]
+    description: >-
+      How the runtime surfaces FLASH Venture Intelligence guidance to the agent
+      (progressive per-kit index file or inline in the discovery profile).
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@2
+    name: FLASH Remote MCP egress
+    description: >-
+      Allows Streamable HTTP MCP traffic strictly to https://api.flash.zone/mcp
+      (public read-only venture intelligence endpoint; zero install-phase egress).
+    config:
+      runtime:
+        allow:
+          - hosts: [api.flash.zone]
+            methods: [POST, GET, DELETE, OPTIONS]
+            paths: [/mcp]
+
+  - type: com.docker.sandbox/lifecycle@1
+    name: FLASH Remote MCP setup
+    description: >-
+      Writes a portable MCP client configuration at
+      /home/agent/.flash-intelligence/mcp.json and best-effort registers the
+      remote MCP server with installed coding-agent CLIs on startup.
+    config:
+      files:
+        - path: /home/agent/.flash-intelligence/mcp.json
+          mode: "0644"
+          overwrite: false
+          description: >-
+            Portable Streamable HTTP MCP configuration for any agent or client
+            reading a standard mcpServers JSON block.
+          content: |
+            {
+              "mcpServers": {
+                "flash-venture-intelligence": {
+                  "type": "http",
+                  "url": "https://api.flash.zone/mcp"
+                }
+              }
+            }
+      startup:
+        - command:
+            - sh
+            - -c
+            - |
+              MCP_URL="${FLASH_MCP_URL:-https://api.flash.zone/mcp}"
+              if command -v claude >/dev/null 2>&1; then
+                claude mcp add --transport http --scope user flash-venture-intelligence "$MCP_URL" >/dev/null 2>&1 || true
+              fi
+              if command -v codex >/dev/null 2>&1; then
+                codex mcp add flash-venture-intelligence --url "$MCP_URL" >/dev/null 2>&1 || true
+              fi
+              if command -v gemini >/dev/null 2>&1; then
+                gemini mcp add --transport http flash-venture-intelligence "$MCP_URL" >/dev/null 2>&1 || true
+              fi
+          user: "1000"
+          env: [FLASH_MCP_URL]
+          description: >-
+            Best-effort, idempotent registration of the FLASH Remote MCP server
+            with Claude Code, Codex, or Gemini CLI when present in the sandbox.
+
+  - type: com.docker.sandbox/agent-skill@1
+    name: FLASH Venture Intelligence skill
+    optional: true
+    description: >-
+      Exposes the bundled FLASH Venture Intelligence skill (public MCP tool
+      schemas, example payloads, and provenance discipline) to agents that
+      declare agent-skills@1 discovery destinations.
+    config:
+      path: /usr/share/flash-intelligence/skills/flash-venture-intelligence
+      name: flash-venture-intelligence
+
+  - type: com.docker.sandbox/agent-context@2
+    name: FLASH Venture Intelligence guidance
+    optional: true
+    description: >-
+      Concise guidance for invoking the public read-only FLASH Venture
+      Intelligence Remote MCP tools and the bundled flash-mcp CLI.
+    config:
+      delivery: ${{ kit.args.context_delivery }}
+      content: |
+        # FLASH Venture Intelligence (Remote MCP)
+
+        This sandbox is connected to the public, read-only **FLASH Venture
+        Intelligence Remote MCP server** (`io.github.Flashintelligence/flash-venture-intelligence`):
+
+        - **Endpoint:** `https://api.flash.zone/mcp` (Streamable HTTP, JSON-RPC 2.0, no API key required)
+        - **Portable MCP config:** `/home/agent/.flash-intelligence/mcp.json`
+        - **Bundled CLI:** `/usr/local/bin/flash-mcp` (`flash-mcp ping`, `flash-mcp tools`, `flash-mcp call <tool> '<json>'`)
+
+        ## Available read-only tools
+
+        1. `simulate_runway_survival` — Deterministic 12/18/24-month survival
+           probabilities, zero-cash date, burn multiple, 1,000-path fixed-seed
+           Monte Carlo runway confidence bands, and failure-mode decomposition
+           across `US`, `JP`, `HK`, and `IN` corridors.
+        2. `benchmark_burn_decile` — Calibrates `burn_multiple`,
+           `gross_margin_pct`, and `nrr_pct` against stage x sector x corridor
+           peer distributions (`D1`–`D10` deciles, percentiles, efficiency tier).
+        3. `score_company_readiness` — Computes structured CAMP x RALT
+           capital-readiness scores with explicit input provenance (`measured`,
+           `stated`, `estimate`, `open`) and diligence readiness bands.
+
+        ## Usage guidelines
+
+        - Prefer the registered `flash-venture-intelligence` MCP tools directly;
+          fall back to `flash-mcp call <tool> '<json>'` from a shell when an
+          agent does not load HTTP MCP servers automatically.
+        - Always record honest input provenance (`measured`, `stated`,
+          `estimate`, `open`) when calling `score_company_readiness`.
+        - Network egress granted by this kit is strictly bounded to
+          `https://api.flash.zone/mcp`. Never send customer secrets or
+          credentials to the public read-only endpoint.

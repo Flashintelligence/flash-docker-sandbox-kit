@@ -1,0 +1,84 @@
+#!/bin/sh
+# flash-mcp — Zero-dependency POSIX shell helper for the public read-only
+# FLASH Venture Intelligence Remote MCP server (https://api.flash.zone/mcp).
+# Uses only `sh` and `curl` from the Docker Sandbox Kit v3 §12 platform floor.
+set -eu
+
+MCP_URL="${FLASH_MCP_URL:-https://api.flash.zone/mcp}"
+
+usage() {
+  cat <<'EOF'
+Usage: flash-mcp <command> [args]
+
+Commands:
+  ping                      Send MCP initialize handshake to https://api.flash.zone/mcp
+  tools                     List available read-only MCP tools (tools/list)
+  call <tool> <json_args>   Invoke a read-only tool with a JSON object of arguments
+  config                    Print portable mcpServers JSON configuration
+  help                      Show this help message
+
+Environment:
+  FLASH_MCP_URL             Override MCP endpoint (default: https://api.flash.zone/mcp)
+
+Examples:
+  flash-mcp ping
+  flash-mcp tools
+  flash-mcp call benchmark_burn_decile '{"stage":"seed","sector":"b2b_saas","corridor":"US","burn_multiple":1.6,"gross_margin_pct":78,"nrr_pct":118}'
+EOF
+}
+
+post_rpc() {
+  payload="$1"
+  curl -fsS -X POST "$MCP_URL" \
+    -H "Content-Type: application/json" \
+    -H "Accept: application/json, text/event-stream" \
+    --data "$payload"
+  printf '\n'
+}
+
+cmd="${1:-help}"
+case "$cmd" in
+  ping)
+    post_rpc '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"flash-mcp-cli","version":"1.0.0"}}}'
+    ;;
+  tools)
+    post_rpc '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+    ;;
+  call)
+    if [ "$#" -lt 3 ]; then
+      printf 'error: usage: flash-mcp call <tool_name> <json_arguments>\n' >&2
+      exit 2
+    fi
+    tool="$2"
+    args_json="$3"
+    case "$tool" in
+      simulate_runway_survival|benchmark_burn_decile|score_company_readiness)
+        ;;
+      *)
+        printf 'error: unsupported tool %s (expected simulate_runway_survival, benchmark_burn_decile, or score_company_readiness)\n' "$tool" >&2
+        exit 2
+        ;;
+    esac
+    post_rpc "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"${tool}\",\"arguments\":${args_json}}}"
+    ;;
+  config)
+    cat <<EOF
+{
+  "mcpServers": {
+    "flash-venture-intelligence": {
+      "type": "http",
+      "url": "${MCP_URL}"
+    }
+  }
+}
+EOF
+    ;;
+  help|-h|--help)
+    usage
+    ;;
+  *)
+    printf 'error: unknown command: %s\n' "$cmd" >&2
+    usage >&2
+    exit 2
+    ;;
+esac

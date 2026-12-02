@@ -1,0 +1,114 @@
+name: Validate and Publish Docker Sandbox Kit v3
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Push multi-arch Kit OCI image to Docker Hub"
+        type: boolean
+        default: false
+      image_ref:
+        description: "Target OCI repository (e.g. docker.io/flashintelligence/flash-sandbox-kit)"
+        type: string
+        default: "docker.io/flashintelligence/flash-sandbox-kit"
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install validation dependencies
+        run: python3 -m pip install --quiet pyyaml jsonschema
+
+      - name: Fetch official docker/sandbox-kit-spec schemas (v3.0.0-m.14)
+        run: |
+          git clone --depth 1 --branch v3.0.0-m.14 https://github.com/docker/sandbox-kit-spec.git /tmp/sandbox-kit-spec
+
+      - name: Validate v3 descriptor against official kit.schema.json
+        run: python3 scripts/validate_kit.py --schema-dir /tmp/sandbox-kit-spec/schema
+
+      - name: Run live MCP endpoint smoke test
+        run: python3 scripts/smoke_test_mcp.py
+
+      - name: Set up Docker Buildx (container driver)
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker-container
+
+      - name: Build v3 Kit OCI layout with BuildKit frontend
+        run: |
+          docker buildx build . \
+            -f flash-intelligence.yaml \
+            --platform linux/amd64,linux/arm64 \
+            --provenance=mode=min \
+            -t flash-sandbox-kit:1.0.0 \
+            --output type=oci,dest=/tmp/flash-kit-layout,tar=false
+
+      - name: Install official kit-tck (v3.0.0-m.14)
+        uses: docker/sandbox-kit-spec/actions/setup-tck@7c8b7cd53acc7271184b5c66ab0acb9613df56c7
+        with:
+          version: v3.0.0-m.14
+
+      - name: Run official kit-tck conformance validation on OCI layout
+        run: |
+          kit-tck validate --layout /tmp/flash-kit-layout 1.0.0 --verbose
+
+  publish:
+    needs: validate
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx (container driver)
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker-container
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Compute image reference and version tag
+        id: meta
+        run: |
+          IMAGE_REF="${{ inputs.image_ref || vars.DOCKERHUB_KIT_REPO || 'docker.io/flashintelligence/flash-sandbox-kit' }}"
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            VERSION="1.0.0"
+          fi
+          echo "image_ref=${IMAGE_REF}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push multi-arch v3 Kit image
+        run: |
+          docker buildx build . \
+            -f flash-intelligence.yaml \
+            --platform linux/amd64,linux/arm64 \
+            --provenance=mode=min \
+            --push \
+            -t "${{ steps.meta.outputs.image_ref }}:${{ steps.meta.outputs.version }}" \
+            -t "${{ steps.meta.outputs.image_ref }}:latest"
+
+      - name: Install official kit-tck (v3.0.0-m.14)
+        uses: docker/sandbox-kit-spec/actions/setup-tck@7c8b7cd53acc7271184b5c66ab0acb9613df56c7
+        with:
+          version: v3.0.0-m.14
+
+      - name: Validate published Docker Hub artifact with kit-tck
+        run: |
+          kit-tck validate "${{ steps.meta.outputs.image_ref }}:${{ steps.meta.outputs.version }}" --verbose
